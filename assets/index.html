@@ -7,6 +7,8 @@ body.day{background:#f6e7b8;color:#2a2140}
 h1{font:700 2.4rem Georgia,serif;margin:0 0 8px}
 input,button{box-sizing:border-box;width:100%;font:inherit;padding:14px;margin:6px 0;border-radius:8px;border:2px solid currentColor;background:transparent;color:inherit}
 #info{white-space:pre-line}
+body.dead-me{background:#6b6b6b;color:#fff}
+button.player.me{border:5px solid #d50000}
 button.player{color:#15101f;border-color:transparent;opacity:1}
 button.on{outline:4px solid #7a4bc2;outline-offset:1px;font-weight:700}
 button.dead{opacity:.4;filter:grayscale(1)}
@@ -33,8 +35,8 @@ function connect() {
 }
 $('name').value = name;
 $('go').onclick = () => { name = $('name').value.trim(); if (name) { save(); join(); } };
-const ROLES = {mafia: 'Mafieux', medecin: 'Médecin', civil: 'Civil', sherif: 'Shérif', adjoint: 'Adjoint au shérif', bagarreur: 'Bagarreur', enqueteur: 'Enquêteur', survivant: 'Survivant', bourreau: 'Bourreau', tueur: 'Tueur en série'};
-const HELP = {mafia: 'Choisissez une victime.', medecin: 'Choisissez qui protéger.', sherif: 'Un seul tir pour toute la partie.', adjoint: 'Choisissez qui emprisonner.', enqueteur: 'Choisissez qui examiner.', survivant: 'Porter un gilet cette nuit ?', tueur: 'Choisissez une victime.'};
+const ROLES = {parrain: 'Parrain', mafioso: 'Mafioso', medecin: 'Médecin', civil: 'Civil', sherif: 'Shérif', adjoint: 'Adjoint au shérif', bagarreur: 'Bagarreur', enqueteur: 'Enquêteur', survivant: 'Survivant', bourreau: 'Bourreau', tueur: 'Tueur en série'};
+const HELP = {parrain: 'Choisissez la cible de la mafia.', medecin: 'Choisissez qui protéger.', sherif: 'Un seul tir pour toute la partie.', adjoint: 'Choisissez qui emprisonner.', enqueteur: 'Choisissez qui examiner.', survivant: 'Porter un gilet cette nuit ?', tueur: 'Choisissez une victime.'};
 let lastPhase, lastDawn, queue = Promise.resolve();
 const wait = ms => new Promise(r => setTimeout(r, ms));
 function line(text, frames, duration) {
@@ -70,6 +72,7 @@ function render(s) {
   if (s.rejoin) { join(); return; }
   if (s.kicked) {
     lastPhase = undefined;
+    $('go').textContent = 'Rejoindre';
     $('join').hidden = true; $('list').replaceChildren();
     $('info').textContent = 'L’hôte vous a exclu. Vous reviendrez à la prochaine « Nouvelle partie ».';
     return;
@@ -82,19 +85,20 @@ function render(s) {
   }
   lastPhase = s.phase;
   lastDawn = s.dawn;
-  $('join').hidden = true;
-  document.body.className = s.phase === 'day' || s.phase === 'reveal' ? 'day' : '';
-  $('title').textContent = {lobby: 'Salon', night: 'Nuit', reveal: 'Au matin', day: 'Jour', end: 'Fin'}[s.phase];
+  $('join').hidden = playing;
+  $('go').textContent = 'Changer mon nom';
+  document.body.className = !me.alive && playing ? 'dead-me' : s.phase === 'day' ? 'day' : '';
+  $('title').textContent = {lobby: 'Salon', night: 'Nuit', day: 'Jour', end: 'Fin'}[s.phase];
   const lines = [];
-  if (!playing) lines.push('Attendez que l’hôte distribue les rôles.');
+  if (!playing) lines.push('Vous êtes ' + name + '.', 'Attendez que l’hôte distribue les rôles.');
   else {
     lines.push(s.news, 'Vous êtes ' + ROLES[me.role] + '.');
     if (s.phase !== 'end') {
       if (!me.alive) lines.push('Vous êtes éliminé : gardez le silence.');
       else {
         if (me.jailed) lines.push('Vous êtes en prison : pas de pouvoir la nuit.');
-        if (s.phase === 'reveal') lines.push('L’hôte va lancer le jour.');
-        else if (s.phase === 'day') lines.push('Discutez, puis votez.');
+        if (s.phase === 'day') lines.push('Discutez, puis votez.');
+        else if (me.role === 'mafioso') lines.push('Le Parrain choisit la cible.');
         else if (!me.acts) lines.push('Fermez les yeux et patientez.');
         else lines.push(HELP[me.role]);
       }
@@ -112,6 +116,7 @@ function render(s) {
   };
   const list = [...s.players].sort((a, b) => b.alive - a.alive).map(p => { const el = button(p.name + (p.role ? ' (' + ROLES[p.role] + ')' : '') + (p.jailed ? ' (emprisonné)' : '') + (p.bruised ? ' (contusionné)' : '') + (p.alive ? '' : ' ✝'), p.id, me.targets.includes(p.id));
     el.classList.add('player');
+    if (p.id === me.id) el.classList.add('me');
     if (!p.alive) el.classList.add('dead');
     el.style.backgroundColor = p.color;
     return el;
