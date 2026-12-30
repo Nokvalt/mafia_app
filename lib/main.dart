@@ -62,7 +62,7 @@ class _HostState extends State<Host> {
   }
 
   Future<void> _confirmReset() async {
-    if (game.phase == 'night' || game.phase == 'reveal' || game.phase == 'day') {
+    if (game.phase == 'night' || game.phase == 'day') {
       final ok = await showDialog<bool>(
           context: context,
           builder: (c) => AlertDialog(title: const Text('Abandonner la partie en cours ?'), actions: [
@@ -118,9 +118,8 @@ class _HostState extends State<Host> {
                   for (final r in specials.entries)
                     FilterChip(label: Text(r.value), selected: game.enabled.contains(r.key), onSelected: (_) => game.toggle(r.key)),
                 ]),
-              if (game.phase == 'reveal') FilledButton(onPressed: game.force, child: const Text('Passer au jour')),
               if (game.phase == 'lobby')
-                FilledButton(onPressed: game.players.length >= 4 ? game.deal : null, child: const Text('Distribuer les rôles (4 joueurs minimum)')),
+                FilledButton(onPressed: game.players.length >= 5 ? game.deal : null, child: const Text('Distribuer les rôles (5 joueurs minimum)')),
               if (game.phase == 'night' || game.phase == 'day')
                 OutlinedButton(onPressed: game.force, child: const Text('Forcer la suite')),
               OutlinedButton(onPressed: _confirmReset, child: const Text('Nouvelle partie')),
