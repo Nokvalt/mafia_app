@@ -37,6 +37,14 @@ class Game extends ChangeNotifier {
   final banned = <String, WebSocket?>{};
   int dawn = 0; // numéro de l’aube, pour l’animation
   List<Map<String, String>> deaths = [];
+  int verdict = 0; // numéro de la condamnation, pour l’animation
+  String condemned = '';
+  bool anonymousVote = true;
+
+  void setAnonymousVote(bool value) {
+    anonymousVote = value;
+    notifyListeners();
+  }
 
   void kick(String id) {
     final p = players.remove(id);
@@ -234,7 +242,7 @@ class Game extends ChangeNotifier {
 
   void _choose(Player p, String target) {
     if (!_acts(p)) return;
-    final special = phase == 'night' && (target == 'pass' || (target == 'free' && p.role == 'adjoint'));
+    final special = target == 'pass' || (phase == 'night' && target == 'free' && p.role == 'adjoint');
     if (!special && !_targets(p).contains(target)) return;
     p.choice = target;
     if (alive.where(_acts).every((x) => x.choice != null)) _resolve();
@@ -275,15 +283,22 @@ class Game extends ChangeNotifier {
     if (phase == 'night') {
       _night();
     } else {
-      final out = _top(alive, randomTie: false);
+      // « Ne rien faire » ('pass') est un choix comme un autre : à égalité ou en tête, personne n'est condamné.
+      final top = _top(alive, randomTie: false);
+      final out = players[top];
       if (out != null) {
-        for (final p in alive.where((p) => p.role == 'bourreau' && p.mark == out)) {
+        for (final p in alive.where((p) => p.role == 'bourreau' && p.mark == top)) {
           p.exeWon = true;
         }
-        players[out]!.alive = false;
-        news = 'Le village a éliminé ${players[out]!.name}.';
+        news = '${out.name} a été condamné à mort par le village.';
+        if (!anonymousVote) {
+          news += '\nVotes contre : ${alive.where((p) => p.choice == top).map((p) => p.name).join(', ')}.';
+        }
+        out.alive = false;
+        condemned = out.name;
+        verdict++;
       } else {
-        news = 'Égalité : personne n’est éliminé.';
+        news = top == 'pass' ? 'Le village a choisi de ne condamner personne.' : 'Égalité : personne n’est éliminé.';
       }
       phase = 'night';
       for (final p in players.values) {
@@ -410,12 +425,21 @@ class Game extends ChangeNotifier {
 
   // Chaque joueur ne reçoit que ce qu'il a le droit de voir.
   void _send() {
+    // Noms des votants pour un choix, uniquement quand les votes sont publics.
+    List<String> voters(String choice) => [
+          if (phase == 'day' && !anonymousVote)
+            for (final v in alive)
+              if (v.choice == choice) v.name
+        ];
     for (final me in players.values) {
       me.socket?.add(jsonEncode({
         'phase': phase,
         'news': news,
         'dawn': dawn,
         'deaths': deaths,
+        'verdict': verdict,
+        'condemned': condemned,
+        'passers': voters('pass'),
         'me': {'id': me.id, 'role': me.role, 'alive': me.alive, 'choice': me.choice, 'acts': _acts(me), 'targets': _targets(me), 'info': me.info, 'charges': me.charges, 'jailed': isJailed(me.id)},
         'players': [
           for (final p in players.values)
@@ -424,6 +448,7 @@ class Game extends ChangeNotifier {
               'name': p.name,
               'color': '#${(p.color & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}',
               'alive': p.alive,
+              'voters': voters(p.id),
               'bruised': p.alive && p.bruised && phase == 'day',
               'jailed': isJailed(p.id) && (phase == 'day' || me.role == 'adjoint'),
               'role': phase == 'end' || (isMafia(me.role) && isMafia(p.role) && phase != 'lobby') ? p.role : null,
