@@ -3,6 +3,9 @@ import 'dart:io';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
 
+const palette = [0xFFFF8A80, 0xFF82B1FF, 0xFFB9F6CA, 0xFFFFE57F, 0xFFEA80FC, 0xFFFFAB40, 0xFF84FFFF, 0xFFF48FB1,
+  0xFFCCFF90, 0xFFB388FF, 0xFFA7FFEB, 0xFFD7CCC8, 0xFFFF6E40, 0xFF8C9EFF, 0xFFF4FF81, 0xFFCFD8DC];
+
 class Player {
   Player(this.id, this.name);
   final String id, name;
@@ -14,6 +17,7 @@ class Player {
   String? mark; // cible du bourreau
   int charges = 0; // tir du shérif ou gilets
   bool bruised = false, exeWon = false;
+  int color = palette.first;
 }
 
 const specials = {'medecin': 'Médecin', 'sherif': 'Shérif', 'adjoint': 'Adjoint', 'bagarreur': 'Bagarreur',
@@ -25,6 +29,28 @@ class Game extends ChangeNotifier {
   String news = '';
   HttpServer? _server;
   String? jailed;
+  final banned = <String>{};
+
+  void kick(String id) {
+    final p = players.remove(id);
+    if (p == null) return;
+    banned.add(id);
+    p.socket?.add(jsonEncode({'kicked': true}));
+    p.socket?.close();
+    if (jailed == id || p.role == 'adjoint') jailed = null;
+    for (final x in players.values) {
+      if (x.choice == id) x.choice = null;
+    }
+    if (phase != 'lobby' && phase != 'end') {
+      _checkEnd();
+      if ((phase == 'night' || phase == 'day') &&
+          alive.any(_acts) &&
+          alive.where(_acts).every((x) => x.choice != null)) {
+        _resolve();
+      }
+    }
+    _send();
+  }
   final enabled = specials.keys.toSet();
 
   void toggle(String role) {
@@ -57,13 +83,16 @@ class Game extends ChangeNotifier {
           final id = m['id'] as String;
           var name = (m['name'] as String).trim();
           if (name.length > 16) name = name.substring(0, 16);
+          if (banned.contains(id)) return ws.add(jsonEncode({'kicked': true}));
           if (!players.containsKey(id)) {
             if (phase != 'lobby') return ws.add(jsonEncode({'error': 'Partie déjà commencée.'}));
             if (name.isEmpty) return;
-            players[id] = Player(id, name);
+            final used = players.values.map((p) => p.color).toSet();
+            players[id] = Player(id, name)
+              ..color = palette.firstWhere((c) => !used.contains(c), orElse: () => palette[players.length % palette.length]);
           }
           me = players[id]!..socket = ws;
-        } else if (m['type'] == 'choose' && me != null) {
+        } else if (m['type'] == 'choose' && me != null && players[me!.id] == me) {
           _choose(me!, m['target'] as String);
         }
         _send();
@@ -242,7 +271,7 @@ class Game extends ChangeNotifier {
       players[id]!.alive = false;
       report.add('${players[id]!.name} : ${causes.join(' ; ')}.');
     });
-    news = report.isEmpty ? 'Personne n’est mort cette nuit.' : report.join(' ');
+    news = report.isEmpty ? 'Personne n’est mort cette nuit.' : report.join('\n');
     phase = 'reveal';
   }
 
@@ -269,12 +298,13 @@ class Game extends ChangeNotifier {
         (p.role == 'survivant' && p.alive && (camp == 'village' || camp == 'mafia')) ||
         p.exeWon);
     phase = 'end';
-    news += ' Partie terminée. Vainqueurs : ${winners.isEmpty ? 'personne' : winners.map((p) => p.name).join(', ')}.';
+    news += '\nPartie terminée. Vainqueurs : ${winners.isEmpty ? 'personne' : winners.map((p) => p.name).join(', ')}.';
   }
 
   void reset() {
     players.removeWhere((_, p) => p.socket == null);
     _clear();
+    banned.clear();
     phase = 'lobby';
     news = '';
     _send();
@@ -292,6 +322,7 @@ class Game extends ChangeNotifier {
             {
               'id': p.id,
               'name': p.name,
+              'color': '#${(p.color & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}',
               'alive': p.alive,
               'bruised': p.alive && p.bruised && (phase == 'reveal' || phase == 'day'),
               'jailed': p.id == jailed && (phase == 'reveal' || phase == 'day' || me.role == 'adjoint'),
