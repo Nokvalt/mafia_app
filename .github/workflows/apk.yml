@@ -10,6 +10,34 @@ jobs:
           channel: stable
       - run: flutter create --platforms=android --project-name nuit_mafia .
       - run: sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application android:usesCleartextTraffic="true"|' android/app/src/main/AndroidManifest.xml
+      # Maven Central limite parfois les serveurs de GitHub (erreur 429) : on passe par le miroir de Google.
+      - name: Miroir Maven Central
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/mirror.gradle <<'EOF'
+          def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          def useMirror = { repos ->
+              repos.configureEach { repo ->
+                  if (repo instanceof MavenArtifactRepository && repo.url.host == 'repo.maven.apache.org') {
+                      repo.url = mirror
+                  }
+              }
+          }
+          beforeSettings { settings ->
+              useMirror(settings.pluginManagement.repositories)
+              useMirror(settings.dependencyResolutionManagement.repositories)
+              // Le miroir doit précéder le portail Gradle, qui redirige vers Maven Central.
+              settings.pluginManagement.repositories {
+                  google()
+                  maven { url = mirror }
+                  gradlePluginPortal()
+              }
+          }
+          allprojects {
+              useMirror(buildscript.repositories)
+              useMirror(repositories)
+          }
+          EOF
       - run: flutter build apk --release
       - uses: actions/upload-artifact@v4
         with:
