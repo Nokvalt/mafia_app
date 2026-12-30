@@ -84,6 +84,43 @@ class _HostState extends State<Host> {
     if (ok == true) game.kick(p.id);
   }
 
+  Widget _roleChoice(Player p) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (p.socket == null) const Text('déconnecté'),
+        DropdownButton<String?>(
+          value: p.wanted,
+          isExpanded: true,
+          items: [
+            const DropdownMenuItem(value: null, child: Text('Rôle aléatoire')),
+            for (final r in roles.entries) DropdownMenuItem(value: r.key, child: Text(r.value)),
+          ],
+          onChanged: (role) => game.assign(p.id, role),
+        ),
+      ]);
+
+  List<Widget> _roleSettings() => [
+        const SizedBox(height: 16),
+        Text('Composition de la partie', style: Theme.of(context).textTheme.titleMedium),
+        for (final e in game.counts.entries)
+          Row(children: [
+            Expanded(child: Text(roles[e.key]!)),
+            IconButton(
+                icon: const Icon(Icons.remove),
+                tooltip: 'Retirer : ${roles[e.key]}',
+                onPressed: e.value > 0 ? () => game.setCount(e.key, e.value - 1) : null),
+            SizedBox(width: 32, child: Text('${e.value}', textAlign: TextAlign.center)),
+            IconButton(
+                icon: const Icon(Icons.add),
+                tooltip: 'Ajouter : ${roles[e.key]}',
+                onPressed: () => game.setCount(e.key, e.value + 1)),
+          ]),
+        Text('Civils (places restantes) : ${game.civils}'),
+        if (game.players.isNotEmpty && game.surplus > 0)
+          Text('${game.surplus} rôle(s) en trop : ils seront écartés au sort (Parrain et choix manuels prioritaires).'),
+        if (game.players.isNotEmpty && !game.canDeal)
+          const Text('Il faut au moins un Parrain, un Mafioso ou un Tueur en série.'),
+        FilledButton(onPressed: game.canDeal ? game.deal : null, child: const Text('Distribuer les rôles')),
+      ];
+
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('Nuit Mafia : hôte')),
@@ -109,17 +146,13 @@ class _HostState extends State<Host> {
                   child: ListTile(
                     leading: CircleAvatar(radius: 10, backgroundColor: Color(p.alive ? p.color : 0xFF888888)),
                     title: Text(p.name),
-                    subtitle: !p.alive ? const Text('éliminé') : p.socket == null ? const Text('déconnecté') : null,
+                    subtitle: game.phase == 'lobby'
+                        ? _roleChoice(p)
+                        : !p.alive ? const Text('éliminé') : p.socket == null ? const Text('déconnecté') : null,
                     trailing: IconButton(icon: const Icon(Icons.close), tooltip: 'Exclure', onPressed: () => _confirmKick(p)),
                   ),
                 ),
-              if (game.phase == 'lobby')
-                Wrap(spacing: 8, children: [
-                  for (final r in specials.entries)
-                    FilterChip(label: Text(r.value), selected: game.enabled.contains(r.key), onSelected: (_) => game.toggle(r.key)),
-                ]),
-              if (game.phase == 'lobby')
-                FilledButton(onPressed: game.players.length >= 5 ? game.deal : null, child: const Text('Distribuer les rôles (5 joueurs minimum)')),
+              if (game.phase == 'lobby') ..._roleSettings(),
               if (game.phase == 'night' || game.phase == 'day')
                 OutlinedButton(onPressed: game.force, child: const Text('Forcer la suite')),
               OutlinedButton(onPressed: _confirmReset, child: const Text('Nouvelle partie')),
