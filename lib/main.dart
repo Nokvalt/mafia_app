@@ -58,7 +58,17 @@ class _HostState extends State<Host> {
       ..loadRequest(Uri.parse('http://127.0.0.1:8080'));
     Navigator.push(context, MaterialPageRoute(builder: (_) => Scaffold(
         appBar: AppBar(title: const Text('Ma carte')),
-        body: WebViewWidget(controller: web!))));
+        body: SafeArea(child: WebViewWidget(controller: web!)))));
+  }
+
+  Future<void> _confirmKick(Player p) async {
+    final ok = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(title: Text('Exclure ${p.name} ?'), actions: [
+              TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Annuler')),
+              TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Exclure')),
+            ]));
+    if (ok == true) game.kick(p.id);
   }
 
   @override
@@ -68,7 +78,7 @@ class _HostState extends State<Host> {
           listenable: game,
           builder: (_, __) {
             final url = ips.isEmpty ? null : 'http://${ips[ip % ips.length]}:8080';
-            return ListView(padding: const EdgeInsets.all(20), children: [
+            return ListView(padding: EdgeInsets.fromLTRB(20, 20, 20, 48 + MediaQuery.of(context).viewPadding.bottom), children: [
               if (error != null) Text(error!),
               if (url == null) const Text('Aucun réseau. Activez le Wi-Fi ou le partage de connexion, puis actualisez.'),
               if (url != null) ...[
@@ -80,8 +90,16 @@ class _HostState extends State<Host> {
               FilledButton(onPressed: _play, child: const Text('Jouer sur ce téléphone')),
               const SizedBox(height: 16),
               Text('${game.players.length} joueur(s). ${game.news}'),
-              for (final p in game.players.values)
-                ListTile(title: Text(p.name), trailing: Text(!p.alive ? 'éliminé' : p.socket == null ? 'déconnecté' : '')),
+              for (final p in [...game.alive, ...game.players.values.where((p) => !p.alive)])
+                Opacity(
+                  opacity: p.alive ? 1 : 0.4,
+                  child: ListTile(
+                    leading: CircleAvatar(radius: 10, backgroundColor: Color(p.alive ? p.color : 0xFF888888)),
+                    title: Text(p.name),
+                    subtitle: !p.alive ? const Text('éliminé') : p.socket == null ? const Text('déconnecté') : null,
+                    trailing: IconButton(icon: const Icon(Icons.close), tooltip: 'Exclure', onPressed: () => _confirmKick(p)),
+                  ),
+                ),
               if (game.phase == 'lobby')
                 Wrap(spacing: 8, children: [
                   for (final r in specials.entries)
