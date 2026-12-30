@@ -373,7 +373,7 @@ class Game extends ChangeNotifier {
     kills.forEach((id, causes) {
       if (saved.contains(id)) return;
       players[id]!.alive = false;
-      deaths.add({'name': players[id]!.name, 'cause': causes.join(' et ')});
+      deaths.add({'name': players[id]!.name, 'cause': causes.join(' et '), 'role': players[id]!.role});
     });
     dawn++;
     news = deaths.isEmpty
