@@ -10,10 +10,14 @@ input,button{box-sizing:border-box;width:100%;font:inherit;padding:14px;margin:6
 button.player{color:#15101f;border-color:transparent;opacity:1}
 button.on{outline:4px solid #7a4bc2;outline-offset:1px;font-weight:700}
 button.dead{opacity:.4;filter:grayscale(1)}
+#veil{position:fixed;inset:0;z-index:1;overflow:auto;display:flex;flex-direction:column;justify-content:safe center;padding:24px;background:#0d0a1a;color:#f3efff;text-align:center;font:700 1.6rem/1.4 Georgia,serif}
+#veil.sun{background:#f6e7b8;color:#2a2140}
+#veil[hidden]{display:none}
 </style></head><body>
 <h1 id="title">Nuit Mafia</h1><p id="info">Entrez votre prénom.</p>
 <div id="join"><input id="name" maxlength="16" aria-label="Prénom"><button id="go">Rejoindre</button></div>
 <div id="list"></div>
+<div id="veil" hidden aria-live="polite"></div>
 <script>
 const $ = id => document.getElementById(id);
 let id, name = '', ws;
@@ -31,17 +35,55 @@ $('name').value = name;
 $('go').onclick = () => { name = $('name').value.trim(); if (name) { save(); join(); } };
 const ROLES = {mafia: 'Mafieux', medecin: 'Médecin', civil: 'Civil', sherif: 'Shérif', adjoint: 'Adjoint au shérif', bagarreur: 'Bagarreur', enqueteur: 'Enquêteur', survivant: 'Survivant', bourreau: 'Bourreau', tueur: 'Tueur en série'};
 const HELP = {mafia: 'Choisissez une victime.', medecin: 'Choisissez qui protéger.', sherif: 'Un seul tir pour toute la partie.', adjoint: 'Choisissez qui emprisonner.', enqueteur: 'Choisissez qui examiner.', survivant: 'Porter un gilet cette nuit ?', tueur: 'Choisissez une victime.'};
+let lastPhase, lastDawn, queue = Promise.resolve();
+const wait = ms => new Promise(r => setTimeout(r, ms));
+function line(text, frames, duration) {
+  const p = document.createElement('p');
+  p.textContent = text;
+  $('veil').append(p);
+  p.animate(frames, {duration, fill: 'forwards'});
+}
+const inOut = [{opacity: 0}, {opacity: 1, offset: .3}, {opacity: 1, offset: .7}, {opacity: 0}];
+const fadeIn = [{opacity: 0}, {opacity: 1}];
+function play(sun, title, deaths) {
+  queue = queue.then(async () => {
+    const v = $('veil');
+    v.className = sun ? 'sun' : '';
+    v.replaceChildren();
+    v.hidden = false;
+    line(title, inOut, 2500);
+    await wait(2500);
+    v.replaceChildren();
+    if (deaths) {
+      const n = deaths.length;
+      line(n === 0 ? 'Aucun corps n’a été retrouvé.' : n === 1 ? '1 corps a été retrouvé…' : n + ' corps ont été retrouvés…', fadeIn, 400);
+      await wait(1500);
+      for (const d of deaths) {
+        line('Le joueur ' + d.name + ' a été retrouvé ' + d.cause + '.', fadeIn, 400);
+        await wait(2000);
+      }
+    }
+    v.hidden = true;
+  }).catch(() => { $('veil').hidden = true; });
+}
 function render(s) {
+  if (s.rejoin) { join(); return; }
   if (s.kicked) {
-    name = ''; save(); ws.onclose = null; ws.close();
+    lastPhase = undefined;
     $('join').hidden = true; $('list').replaceChildren();
-    $('info').textContent = 'L’hôte vous a exclu de la partie.';
+    $('info').textContent = 'L’hôte vous a exclu. Vous reviendrez à la prochaine « Nouvelle partie ».';
     return;
   }
   if (s.error) { $('info').textContent = s.error; return; }
   const me = s.me, playing = s.phase !== 'lobby';
+  if (lastPhase !== undefined) {
+    if (s.dawn !== lastDawn) play(true, 'Le jour se lève', s.deaths);
+    else if (s.phase === 'night' && lastPhase !== 'night') play(false, 'La nuit tombe');
+  }
+  lastPhase = s.phase;
+  lastDawn = s.dawn;
   $('join').hidden = true;
-  document.body.className = s.phase === 'day' ? 'day' : '';
+  document.body.className = s.phase === 'day' || s.phase === 'reveal' ? 'day' : '';
   $('title').textContent = {lobby: 'Salon', night: 'Nuit', reveal: 'Au matin', day: 'Jour', end: 'Fin'}[s.phase];
   const lines = [];
   if (!playing) lines.push('Attendez que l’hôte distribue les rôles.');
