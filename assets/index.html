@@ -15,6 +15,7 @@ button.dead{opacity:.4;filter:grayscale(1)}
 #veil{position:fixed;inset:0;z-index:1;overflow:auto;display:flex;flex-direction:column;justify-content:safe center;padding:24px;background:#0d0a1a;color:#f3efff;text-align:center;font:700 1.6rem/1.4 Georgia,serif}
 #veil.sun{background:#f6e7b8;color:#2a2140}
 #veil[hidden]{display:none}
+#veil .role{font-size:2.6rem}
 </style></head><body>
 <h1 id="title">Nuit Mafia</h1><p id="info">Entrez votre prénom.</p>
 <div id="join"><input id="name" maxlength="16" aria-label="Prénom"><button id="go">Rejoindre</button></div>
@@ -44,10 +45,11 @@ function line(text, frames, duration) {
   p.textContent = text;
   $('veil').append(p);
   p.animate(frames, {duration, fill: 'forwards'});
+  return p;
 }
 const inOut = [{opacity: 0}, {opacity: 1, offset: .3}, {opacity: 1, offset: .7}, {opacity: 0}];
 const fadeIn = [{opacity: 0}, {opacity: 1}];
-function play(sun, title, deaths, duration = 2500) {
+function play(sun, title, deaths, duration = 4000) {
   queue = queue.then(async () => {
     const v = $('veil');
     v.className = sun ? 'sun' : '';
@@ -59,10 +61,15 @@ function play(sun, title, deaths, duration = 2500) {
     if (deaths) {
       const n = deaths.length;
       line(n === 0 ? 'Aucun corps n’a été retrouvé.' : n === 1 ? '1 corps a été retrouvé…' : n + ' corps ont été retrouvés…', fadeIn, 400);
-      await wait(1500);
+      await wait(4000);
       for (const d of deaths) {
-        line('Le joueur ' + d.name + ' a été retrouvé ' + d.cause + '.', fadeIn, 400);
-        await wait(2000);
+        v.replaceChildren();
+        line(d.name + ' a été retrouvé ' + d.cause + '.', fadeIn, 400);
+        await wait(3000);
+        line(d.name + ' était…', fadeIn, 400);
+        await wait(3000);
+        line(ROLES[d.role], fadeIn, 400).className = 'role';
+        await wait(4500);
       }
     }
     v.hidden = true;
@@ -80,7 +87,7 @@ function render(s) {
   if (s.error) { $('info').textContent = s.error; return; }
   const me = s.me, playing = s.phase !== 'lobby';
   if (lastPhase !== undefined) {
-    if (s.verdict > lastVerdict) play(true, s.condemned + ' a été condamné à mort par le village', null, 3500);
+    if (s.verdict > lastVerdict) play(true, s.condemned + ' a été condamné à mort par le village', null, 6000);
     if (s.dawn !== lastDawn) play(true, 'Le jour se lève', s.deaths);
     else if (s.phase === 'night' && lastPhase !== 'night') play(false, 'La nuit tombe');
   }
