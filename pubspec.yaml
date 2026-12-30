@@ -1,0 +1,15 @@
+name: nuit_mafia
+publish_to: none
+version: 1.0.0+1
+environment:
+  sdk: ">=3.3.0 <4.0.0"
+dependencies:
+  flutter:
+    sdk: flutter
+  qr_flutter: ^4.1.0
+  webview_flutter: ^4.0.0
+  wakelock_plus: ^1.0.0
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/index.html

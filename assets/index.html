@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nuit Mafia</title>
+<style>
+body{margin:0;padding:24px;font:18px/1.4 system-ui,sans-serif;background:#1d1830;color:#f3efff}
+body.day{background:#f6e7b8;color:#2a2140}
+h1{font:700 2.4rem Georgia,serif;margin:0 0 8px}
+input,button{box-sizing:border-box;width:100%;font:inherit;padding:14px;margin:6px 0;border-radius:8px;border:2px solid currentColor;background:transparent;color:inherit}
+button.on{background:#7a4bc2;color:#fff}
+</style></head><body>
+<h1 id="title">Nuit Mafia</h1><p id="info">Entrez votre prénom.</p>
+<div id="join"><input id="name" maxlength="16" aria-label="Prénom"><button id="go">Rejoindre</button></div>
+<div id="list"></div>
+<script>
+const $ = id => document.getElementById(id);
+let id, name = '', ws;
+try { id = localStorage.getItem('id'); name = localStorage.getItem('name') || ''; } catch (e) {}
+id = id || Math.random().toString(36).slice(2);
+const save = () => { try { localStorage.setItem('id', id); localStorage.setItem('name', name); } catch (e) {} };
+const send = o => ws.readyState === 1 && ws.send(JSON.stringify(o));
+const join = () => send({type: 'join', id, name});
+function connect() {
+  ws = new WebSocket('ws://' + location.host + '/ws');
+  ws.onopen = () => name && join();
+  ws.onmessage = e => render(JSON.parse(e.data));
+  ws.onclose = () => { $('info').textContent = 'Connexion perdue, nouvel essai…'; setTimeout(connect, 2000); };
+}
+$('name').value = name;
+$('go').onclick = () => { name = $('name').value.trim(); if (name) { save(); join(); } };
+const ROLES = {mafia: 'Mafieux', medecin: 'Médecin', civil: 'Civil'};
+function render(s) {
+  if (s.error) { $('info').textContent = s.error; return; }
+  const me = s.me, playing = s.phase !== 'lobby';
+  $('join').hidden = true;
+  document.body.className = s.phase === 'day' ? 'day' : '';
+  $('title').textContent = {lobby: 'Salon', night: 'Nuit', day: 'Jour', end: 'Fin'}[s.phase];
+  let text = s.news;
+  if (!playing) text = 'Attendez que l’hôte distribue les rôles.';
+  else {
+    text += ' Vous êtes ' + ROLES[me.role] + '.';
+    if (s.phase !== 'end') {
+      if (!me.alive) text += ' Vous êtes éliminé : gardez le silence.';
+      else if (!me.acts) text += ' Fermez les yeux et patientez.';
+      else if (s.phase === 'day') text += ' Discutez, puis votez.';
+      else text += me.role === 'mafia' ? ' Choisissez une victime.' : ' Choisissez qui protéger.';
+    }
+  }
+  $('info').textContent = text;
+  $('list').replaceChildren(...s.players.map(p => {
+    const b = document.createElement('button');
+    b.textContent = p.name + (p.role ? ' (' + ROLES[p.role] + ')' : '') + (p.alive ? '' : ' ✝');
+    b.disabled = !me.acts || !p.alive || (s.phase === 'day' && p.id === me.id) || (s.phase === 'night' && me.role === 'mafia' && p.role === 'mafia');
+    if (p.id === me.choice) b.className = 'on';
+    b.onclick = () => send({type: 'choose', target: p.id});
+    return b;
+  }));
+}
+connect();
+</script></body></html>
