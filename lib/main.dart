@@ -118,6 +118,11 @@ class _HostState extends State<Host> {
           Text('${game.surplus} rôle(s) en trop : ils seront écartés au sort (Parrain et choix manuels prioritaires).'),
         if (game.players.isNotEmpty && !game.canDeal)
           const Text('Il faut au moins un Parrain, un Mafioso ou un Tueur en série.'),
+        SwitchListTile(
+            title: const Text('Votes anonymes'),
+            subtitle: Text(game.anonymousVote ? 'Personne ne voit qui vote contre qui.' : 'Le nom des votants est visible.'),
+            value: game.anonymousVote,
+            onChanged: game.setAnonymousVote),
         FilledButton(onPressed: game.canDeal ? game.deal : null, child: const Text('Distribuer les rôles')),
       ];
 
