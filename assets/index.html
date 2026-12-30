@@ -63,31 +63,36 @@ function line(text, frames, duration) {
 }
 const inOut = [{opacity: 0}, {opacity: 1, offset: .3}, {opacity: 1, offset: .7}, {opacity: 0}];
 const fadeIn = [{opacity: 0}, {opacity: 1}];
-function play(sun, title, deaths, duration = 4000) {
+function play(sun, scene) {
   queue = queue.then(async () => {
     const v = $('veil');
     v.className = sun ? 'sun' : '';
     v.replaceChildren();
     v.hidden = false;
-    line(title, inOut, duration);
-    await wait(duration);
-    v.replaceChildren();
-    if (deaths) {
-      const n = deaths.length;
-      line(n === 0 ? 'Aucun corps n’a été retrouvé.' : n === 1 ? '1 corps a été retrouvé…' : n + ' corps ont été retrouvés…', fadeIn, 400);
-      await wait(4000);
-      for (const d of deaths) {
-        v.replaceChildren();
-        line(d.name + ' a été retrouvé ' + d.cause + '.', fadeIn, 400);
-        await wait(3000);
-        line(d.name + ' était…', fadeIn, 400);
-        await wait(3000);
-        line('{' + d.role + '}', fadeIn, 400).className = 'role';
-        await wait(4500);
-      }
-    }
+    await scene();
     v.hidden = true;
   }).catch(() => { $('veil').hidden = true; });
+}
+async function announce(title) {
+  line(title, inOut, 4000);
+  await wait(4000);
+  $('veil').replaceChildren();
+}
+async function reveal(sentence, name, role) {
+  $('veil').replaceChildren();
+  line(sentence, fadeIn, 400);
+  await wait(3000);
+  line(name + ' était…', fadeIn, 400);
+  await wait(3000);
+  line('{' + role + '}', fadeIn, 400).className = 'role';
+  await wait(4500);
+}
+async function morning(deaths) {
+  await announce('Le jour se lève');
+  const n = deaths.length;
+  line(n === 0 ? 'Aucun corps n’a été retrouvé.' : n === 1 ? '1 corps a été retrouvé…' : n + ' corps ont été retrouvés…', fadeIn, 400);
+  await wait(4000);
+  for (const d of deaths) await reveal(d.name + ' a été retrouvé ' + d.cause + '.', d.name, d.role);
 }
 function render(s) {
   if (s.rejoin) { join(); return; }
@@ -101,9 +106,9 @@ function render(s) {
   if (s.error) { $('info').textContent = s.error; return; }
   const me = s.me, playing = s.phase !== 'lobby';
   if (lastPhase !== undefined) {
-    if (s.verdict > lastVerdict) play(true, s.condemned + ' a été condamné à mort par le village', null, 6000);
-    if (s.dawn !== lastDawn) play(true, 'Le jour se lève', s.deaths);
-    else if (s.phase === 'night' && lastPhase !== 'night') play(false, 'La nuit tombe');
+    if (s.verdict > lastVerdict) play(true, () => reveal(s.sentence, s.condemned, s.condemnedRole));
+    if (s.dawn !== lastDawn) play(true, () => morning(s.deaths));
+    else if (s.phase === 'night' && lastPhase !== 'night') play(false, () => announce('La nuit tombe'));
   }
   lastPhase = s.phase;
   lastDawn = s.dawn;
