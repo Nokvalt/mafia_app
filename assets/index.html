@@ -14,10 +14,9 @@ button.on{background:#7a4bc2;color:#fff}
 <script>
 const $ = id => document.getElementById(id);
 let id, name = '', ws;
-try { id = localStorage.getItem('id'); name = localStorage.getItem('name') || ''; } catch (e) {}
-id = id || Math.random().toString(36).slice(2);
-const save = () => { try { localStorage.setItem('id', id); localStorage.setItem('name', name); } catch (e) {} };
-const send = o => ws.readyState === 1 && ws.send(JSON.stringify(o));
+const k = location.search;
+try { id = localStorage.getItem('id' + k); name = localStorage.getItem('name' + k) || ''; } catch (e) {}id = id || Math.random().toString(36).slice(2);
+const save = () => { try { localStorage.setItem('id' + k, id); localStorage.setItem('name' + k, name); } catch (e) {} };const send = o => ws.readyState === 1 && ws.send(JSON.stringify(o));
 const join = () => send({type: 'join', id, name});
 function connect() {
   ws = new WebSocket('ws://' + location.host + '/ws');
@@ -27,33 +26,46 @@ function connect() {
 }
 $('name').value = name;
 $('go').onclick = () => { name = $('name').value.trim(); if (name) { save(); join(); } };
-const ROLES = {mafia: 'Mafieux', medecin: 'Médecin', civil: 'Civil'};
+const ROLES = {mafia: 'Mafieux', medecin: 'Médecin', civil: 'Civil', sherif: 'Shérif', adjoint: 'Adjoint au shérif', bagarreur: 'Bagarreur', enqueteur: 'Enquêteur', survivant: 'Survivant', bourreau: 'Bourreau', tueur: 'Tueur en série'};
+const HELP = {mafia: 'Choisissez une victime.', medecin: 'Choisissez qui protéger.', sherif: 'Un seul tir pour toute la partie.', adjoint: 'Choisissez qui emprisonner.', enqueteur: 'Choisissez qui examiner.', survivant: 'Porter un gilet cette nuit ?', tueur: 'Choisissez une victime.'};
 function render(s) {
   if (s.error) { $('info').textContent = s.error; return; }
   const me = s.me, playing = s.phase !== 'lobby';
   $('join').hidden = true;
   document.body.className = s.phase === 'day' ? 'day' : '';
-  $('title').textContent = {lobby: 'Salon', night: 'Nuit', day: 'Jour', end: 'Fin'}[s.phase];
+  $('title').textContent = {lobby: 'Salon', night: 'Nuit', reveal: 'Au matin', day: 'Jour', end: 'Fin'}[s.phase];
   let text = s.news;
   if (!playing) text = 'Attendez que l’hôte distribue les rôles.';
   else {
     text += ' Vous êtes ' + ROLES[me.role] + '.';
     if (s.phase !== 'end') {
       if (!me.alive) text += ' Vous êtes éliminé : gardez le silence.';
-      else if (!me.acts) text += ' Fermez les yeux et patientez.';
-      else if (s.phase === 'day') text += ' Discutez, puis votez.';
-      else text += me.role === 'mafia' ? ' Choisissez une victime.' : ' Choisissez qui protéger.';
+      else {
+        if (me.jailed) text += ' Vous êtes en prison : pas de pouvoir la nuit.';
+        if (s.phase === 'reveal') text += ' L’hôte va lancer le jour.';
+        else if (s.phase === 'day') text += ' Discutez, puis votez.';
+        else if (!me.acts) text += ' Fermez les yeux et patientez.';
+        else text += ' ' + HELP[me.role];
+      }
     }
+    if (me.info) text += ' ' + me.info;
   }
   $('info').textContent = text;
-  $('list').replaceChildren(...s.players.map(p => {
+  const button = (label, target, enabled) => {
     const b = document.createElement('button');
-    b.textContent = p.name + (p.role ? ' (' + ROLES[p.role] + ')' : '') + (p.alive ? '' : ' ✝');
-    b.disabled = !me.acts || !p.alive || (s.phase === 'day' && p.id === me.id) || (s.phase === 'night' && me.role === 'mafia' && p.role === 'mafia');
-    if (p.id === me.choice) b.className = 'on';
-    b.onclick = () => send({type: 'choose', target: p.id});
+    b.textContent = label;
+    b.disabled = !enabled;
+    if (target === me.choice) b.className = 'on';
+    b.onclick = () => send({type: 'choose', target});
     return b;
-  }));
+  };
+  const list = s.players.map(p => button(p.name + (p.role ? ' (' + ROLES[p.role] + ')' : '') + (p.jailed ? ' (emprisonné)' : '') + (p.bruised ? ' (contusionné)' : '') + (p.alive ? '' : ' ✝'), p.id, me.targets.includes(p.id)));
+  if (s.phase === 'night' && me.acts) {
+    if (me.role === 'survivant') list.push(button('Pour porter un gilet, touchez votre nom (' + me.charges + ' restant(s))', '', false));
+    if (me.role === 'adjoint') list.push(button('Libérer le prisonnier', 'free', true));
+    list.push(button('Ne rien faire', 'pass', true));
+  }
+  $('list').replaceChildren(...list);
 }
 connect();
 </script></body></html>
