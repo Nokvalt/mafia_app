@@ -6,6 +6,17 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'game.dart';
 
+const neutralColors = {'tueur': 0xFF7B1FA2, 'survivant': 0xFF616161, 'bourreau': 0xFF6D4C41, 'fou': 0xFFD81B8C,
+  'manipulateur': 0xFFE65100};
+
+// Nom du rôle dans la couleur de son camp, sur fond blanc pour rester lisible.
+TextSpan roleSpan(String role) => TextSpan(
+    text: ' ${roles[role]} ',
+    style: TextStyle(
+        color: Color(isMafia(role) ? 0xFFC62828 : neutralColors[role] ?? 0xFF1B7F2A),
+        backgroundColor: Colors.white,
+        fontWeight: FontWeight.bold));
+
 void main() => runApp(MaterialApp(
     title: 'Nuit Mafia',
     theme: ThemeData(colorSchemeSeed: const Color(0xFF5B3A8E), brightness: Brightness.dark),
@@ -62,7 +73,7 @@ class _HostState extends State<Host> {
   }
 
   Future<void> _confirmReset() async {
-    if (game.phase == 'night' || game.phase == 'day') {
+    if (game.running) {
       final ok = await showDialog<bool>(
           context: context,
           builder: (c) => AlertDialog(title: const Text('Abandonner la partie en cours ?'), actions: [
@@ -91,7 +102,7 @@ class _HostState extends State<Host> {
           isExpanded: true,
           items: [
             const DropdownMenuItem(value: null, child: Text('Rôle aléatoire')),
-            for (final r in roles.entries) DropdownMenuItem(value: r.key, child: Text(r.value)),
+            for (final r in roles.keys) DropdownMenuItem(value: r, child: Text.rich(roleSpan(r))),
           ],
           onChanged: (role) => game.assign(p.id, role),
         ),
@@ -102,7 +113,7 @@ class _HostState extends State<Host> {
         Text('Composition de la partie', style: Theme.of(context).textTheme.titleMedium),
         for (final e in game.counts.entries)
           Row(children: [
-            Expanded(child: Text(roles[e.key]!)),
+            Expanded(child: Text.rich(roleSpan(e.key))),
             IconButton(
                 icon: const Icon(Icons.remove),
                 tooltip: 'Retirer : ${roles[e.key]}',
@@ -113,11 +124,19 @@ class _HostState extends State<Host> {
                 tooltip: 'Ajouter : ${roles[e.key]}',
                 onPressed: () => game.setCount(e.key, e.value + 1)),
           ]),
-        Text('Civils (places restantes) : ${game.civils}'),
+        Text.rich(TextSpan(children: [roleSpan('civil'), TextSpan(text: ' (places restantes) : ${game.civils}')])),
         if (game.players.isNotEmpty && game.surplus > 0)
-          Text('${game.surplus} rôle(s) en trop : ils seront écartés au sort (Parrain et choix manuels prioritaires).'),
+          Text.rich(TextSpan(children: [
+            TextSpan(text: '${game.surplus} rôle(s) en trop : ils seront écartés au sort ('),
+            roleSpan('parrain'),
+            const TextSpan(text: ' et choix manuels prioritaires).'),
+          ])),
         if (game.players.isNotEmpty && !game.canDeal)
-          const Text('Il faut au moins un Parrain, un Mafioso ou un Tueur en série.'),
+          Text.rich(TextSpan(children: [
+            const TextSpan(text: 'Il faut au moins un rôle de la mafia ou un '),
+            roleSpan('tueur'),
+            const TextSpan(text: '.'),
+          ])),
         SwitchListTile(
             title: const Text('Votes anonymes'),
             subtitle: Text(game.anonymousVote ? 'Personne ne voit qui vote contre qui.' : 'Le nom des votants est visible.'),
@@ -158,7 +177,7 @@ class _HostState extends State<Host> {
                   ),
                 ),
               if (game.phase == 'lobby') ..._roleSettings(),
-              if (game.phase == 'night' || game.phase == 'day')
+              if (game.running)
                 OutlinedButton(onPressed: game.force, child: const Text('Forcer la suite')),
               OutlinedButton(onPressed: _confirmReset, child: const Text('Nouvelle partie')),
             ]);
