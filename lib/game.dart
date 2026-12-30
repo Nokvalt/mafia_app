@@ -29,14 +29,15 @@ class Game extends ChangeNotifier {
   String news = '';
   HttpServer? _server;
   String? jailed;
-  final banned = <String>{};
+  final banned = <String, WebSocket?>{};
+  int dawn = 0; // numéro de l’aube, pour l’animation
+  List<Map<String, String>> deaths = [];
 
   void kick(String id) {
     final p = players.remove(id);
     if (p == null) return;
-    banned.add(id);
+    banned[id] = p.socket;
     p.socket?.add(jsonEncode({'kicked': true}));
-    p.socket?.close();
     if (jailed == id || p.role == 'adjoint') jailed = null;
     for (final x in players.values) {
       if (x.choice == id) x.choice = null;
@@ -83,7 +84,10 @@ class Game extends ChangeNotifier {
           final id = m['id'] as String;
           var name = (m['name'] as String).trim();
           if (name.length > 16) name = name.substring(0, 16);
-          if (banned.contains(id)) return ws.add(jsonEncode({'kicked': true}));
+          if (banned.containsKey(id)) {
+            banned[id] = ws;
+            return ws.add(jsonEncode({'kicked': true}));
+          }
           if (!players.containsKey(id)) {
             if (phase != 'lobby') return ws.add(jsonEncode({'error': 'Partie déjà commencée.'}));
             if (name.isEmpty) return;
@@ -130,6 +134,7 @@ class Game extends ChangeNotifier {
 
   void _clear() {
     jailed = null;
+    deaths = [];
     for (final p in players.values) {
       p
         ..role = 'civil'
@@ -242,12 +247,12 @@ class Game extends ChangeNotifier {
       var t = p.choice!;
       if (p.role == 'mafia') {
         if (t != victim) continue;
-        if (t != jailed) (kills[t] ??= {}).add('Retrouvé une balle dans la tête');
+        if (t != jailed) (kills[t] ??= {}).add('une balle dans la tête');
       } else if (p.role == 'sherif') {
         p.charges = 0;
-        (kills[t] ??= {}).add('Retrouvé abattu de sang-froid');
+        (kills[t] ??= {}).add('abattu de sang-froid');
       } else if (p.role == 'tueur') {
-        if (t != jailed) (kills[t] ??= {}).add('Retrouvé le corps lacéré de coups de couteau');
+        if (t != jailed) (kills[t] ??= {}).add('le corps lacéré de coups de couteau');
       } else if (p.role == 'medecin') {
         saved.add(t);
       } else if (p.role == 'survivant') {
@@ -265,13 +270,16 @@ class Game extends ChangeNotifier {
         v.bruised = true;
       }
     }
-    final report = <String>[];
+    deaths = [];
     kills.forEach((id, causes) {
       if (saved.contains(id)) return;
       players[id]!.alive = false;
-      report.add('${players[id]!.name} : ${causes.join(' ; ')}.');
+      deaths.add({'name': players[id]!.name, 'cause': causes.join(' et ')});
     });
-    news = report.isEmpty ? 'Personne n’est mort cette nuit.' : report.join('\n');
+    dawn++;
+    news = deaths.isEmpty
+        ? 'Personne n’est mort cette nuit.'
+        : deaths.map((d) => 'Le joueur ${d['name']} a été retrouvé ${d['cause']}.').join('\n');
     phase = 'reveal';
   }
 
@@ -304,6 +312,9 @@ class Game extends ChangeNotifier {
   void reset() {
     players.removeWhere((_, p) => p.socket == null);
     _clear();
+    for (final s in banned.values) {
+      s?.add(jsonEncode({'rejoin': true}));
+    }
     banned.clear();
     phase = 'lobby';
     news = '';
@@ -316,6 +327,8 @@ class Game extends ChangeNotifier {
       me.socket?.add(jsonEncode({
         'phase': phase,
         'news': news,
+        'dawn': dawn,
+        'deaths': deaths,
         'me': {'id': me.id, 'role': me.role, 'alive': me.alive, 'choice': me.choice, 'acts': _acts(me), 'targets': _targets(me), 'info': me.info, 'charges': me.charges, 'jailed': me.id == jailed},
         'players': [
           for (final p in players.values)
