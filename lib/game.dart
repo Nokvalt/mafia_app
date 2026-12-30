@@ -53,7 +53,7 @@ class Game extends ChangeNotifier {
   int dawn = 0; // numéro de l’aube, pour l’animation
   List<Map<String, String>> deaths = [];
   int verdict = 0; // numéro de la condamnation, pour l’animation
-  String condemned = '';
+  String condemned = '', condemnedRole = '', sentence = '';
   bool anonymousVote = true;
 
   void setAnonymousVote(bool value) {
@@ -318,8 +318,8 @@ class Game extends ChangeNotifier {
     } else {
       final target = players[players[martyr]?.choice];
       if (target != null && target.alive) {
-        news += '\n${target.name} a été condamné à mort par le village.';
-        _condemn(target);
+        _condemn(target, 's’en est allé, dévoré par le remords');
+        news += '\n$sentence';
       }
       _nightfall();
     }
@@ -344,11 +344,11 @@ class Game extends ChangeNotifier {
       news = top == 'pass' ? 'Le village a choisi de ne condamner personne.' : 'Égalité : personne n’est éliminé.';
       return _nightfall();
     }
-    news = '${out.name} a été condamné à mort par le village.';
+    _condemn(out, 'a été condamné à mort par le village');
+    news = sentence;
     if (!anonymousVote) {
       news += '\nVotes contre : ${alive.where((p) => p.choice == top).map((p) => p.name).join(', ')}.';
     }
-    _condemn(out);
     if (out.role == 'martyr' && alive.isNotEmpty) {
       martyr = out.id;
       phase = 'martyr';
@@ -357,13 +357,15 @@ class Game extends ChangeNotifier {
     }
   }
 
-  void _condemn(Player out) {
+  void _condemn(Player out, String fate) {
     for (final p in alive.where((p) => p.role == 'bourreau' && p.mark == out.id)) {
       p.exeWon = true;
     }
     if (out.role == 'fou') out.exeWon = true;
     out.alive = false;
     condemned = out.name;
+    condemnedRole = out.role;
+    sentence = '${out.name} $fate.';
     verdict++;
   }
 
@@ -574,6 +576,8 @@ class Game extends ChangeNotifier {
         'deaths': deaths,
         'verdict': verdict,
         'condemned': condemned,
+        'condemnedRole': condemnedRole,
+        'sentence': sentence,
         'passers': voters('pass'),
         'hush': phase == 'day' && (hush || silenced.contains(me.id)),
         // Le Martyr se croit simple Civil tant qu'il est en vie.
