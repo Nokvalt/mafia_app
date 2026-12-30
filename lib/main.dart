@@ -61,6 +61,19 @@ class _HostState extends State<Host> {
         body: SafeArea(child: WebViewWidget(controller: web!)))));
   }
 
+  Future<void> _confirmReset() async {
+    if (game.phase == 'night' || game.phase == 'reveal' || game.phase == 'day') {
+      final ok = await showDialog<bool>(
+          context: context,
+          builder: (c) => AlertDialog(title: const Text('Abandonner la partie en cours ?'), actions: [
+                TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Annuler')),
+                TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Nouvelle partie')),
+              ]));
+      if (ok != true) return;
+    }
+    game.reset();
+  }
+
   Future<void> _confirmKick(Player p) async {
     final ok = await showDialog<bool>(
         context: context,
@@ -110,7 +123,7 @@ class _HostState extends State<Host> {
                 FilledButton(onPressed: game.players.length >= 4 ? game.deal : null, child: const Text('Distribuer les rôles (4 joueurs minimum)')),
               if (game.phase == 'night' || game.phase == 'day')
                 OutlinedButton(onPressed: game.force, child: const Text('Forcer la suite')),
-              if (game.phase != 'lobby') TextButton(onPressed: game.reset, child: const Text('Nouvelle partie')),
+              OutlinedButton(onPressed: _confirmReset, child: const Text('Nouvelle partie')),
             ]);
           },
         ),
