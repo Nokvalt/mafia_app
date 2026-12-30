@@ -83,6 +83,12 @@ class _HostState extends State<Host> {
               for (final p in game.players.values)
                 ListTile(title: Text(p.name), trailing: Text(!p.alive ? 'éliminé' : p.socket == null ? 'déconnecté' : '')),
               if (game.phase == 'lobby')
+                Wrap(spacing: 8, children: [
+                  for (final r in specials.entries)
+                    FilterChip(label: Text(r.value), selected: game.enabled.contains(r.key), onSelected: (_) => game.toggle(r.key)),
+                ]),
+              if (game.phase == 'reveal') FilledButton(onPressed: game.force, child: const Text('Passer au jour')),
+              if (game.phase == 'lobby')
                 FilledButton(onPressed: game.players.length >= 4 ? game.deal : null, child: const Text('Distribuer les rôles (4 joueurs minimum)')),
               if (game.phase == 'night' || game.phase == 'day')
                 OutlinedButton(onPressed: game.force, child: const Text('Forcer la suite')),
