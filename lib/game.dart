@@ -6,7 +6,11 @@ import 'package:flutter/foundation.dart';
 const palette = [0xFFFF8A80, 0xFF82B1FF, 0xFFB9F6CA, 0xFFFFE57F, 0xFFEA80FC, 0xFFFFAB40, 0xFF84FFFF, 0xFFF48FB1,
   0xFFCCFF90, 0xFFB388FF, 0xFFA7FFEB, 0xFFD7CCC8, 0xFFFF6E40, 0xFF8C9EFF, 0xFFF4FF81, 0xFFCFD8DC];
 
-bool isMafia(String role) => role == 'parrain' || role == 'mafioso';
+const mafiaRoles = {'parrain', 'mafioso', 'faussaire', 'nettoyeur', 'libraire', 'chanteur'};
+const villageRoles = {'civil', 'medecin', 'sherif', 'adjoint', 'bagarreur', 'enqueteur', 'commere', 'grandmere',
+  'martyr', 'dormeur', 'receptionniste'};
+
+bool isMafia(String role) => mafiaRoles.contains(role);
 bool isKiller(String role) => isMafia(role) || role == 'tueur';
 
 class Player {
@@ -19,18 +23,29 @@ class Player {
   String? choice;
   String info = ''; // message privé
   String? mark; // cible du bourreau
-  int charges = 0; // tir du shérif ou gilets
+  int charges = 0; // tir du sergent, gilets ou silence du libraire
   bool bruised = false, exeWon = false;
   int color = palette.first;
 }
 
-const roles = {'parrain': 'Parrain', 'mafioso': 'Mafioso', 'medecin': 'Médecin', 'sherif': 'Shérif',
-  'adjoint': 'Adjoint au shérif', 'bagarreur': 'Bagarreur', 'enqueteur': 'Enquêteur', 'survivant': 'Survivant',
-  'bourreau': 'Bourreau', 'tueur': 'Tueur en série', 'civil': 'Civil'};
+// La clé 'sherif' est le rôle affiché « Sergent ».
+const roles = {'parrain': 'Parrain', 'mafioso': 'Mafioso', 'faussaire': 'Faussaire', 'nettoyeur': 'Nettoyeur',
+  'libraire': 'Libraire', 'chanteur': 'Maître chanteur', 'medecin': 'Médecin', 'sherif': 'Sergent',
+  'adjoint': 'Adjoint', 'bagarreur': 'Bagarreur', 'enqueteur': 'Enquêteur', 'commere': 'Commère',
+  'grandmere': 'Grand-Mère', 'martyr': 'Martyr', 'dormeur': 'Dormeur nerveux', 'receptionniste': 'Réceptionniste',
+  'tueur': 'Tueur en série', 'survivant': 'Survivant', 'bourreau': 'Bourreau', 'fou': 'Fou',
+  'manipulateur': 'Manipulateur', 'civil': 'Civil'};
+
+// Rôles présents une fois dans la composition proposée au départ.
+const defaultRoles = {'parrain', 'medecin', 'sherif', 'adjoint', 'bagarreur', 'enqueteur', 'tueur', 'survivant', 'bourreau'};
 
 class Game extends ChangeNotifier {
   final players = <String, Player>{};
-  String phase = 'lobby'; // lobby, night, day, end
+  String phase = 'lobby'; // lobby, night, day, martyr, end
+  final _rng = Random.secure();
+  bool hush = false; // silence général imposé par le Libraire
+  final silenced = <String>{}; // cibles du Maître chanteur
+  String martyr = ''; // Martyr condamné qui choisit qui emporter
   String news = '';
   HttpServer? _server;
   final prison = <String, String>{}; // adjoint -> prisonnier
@@ -52,23 +67,23 @@ class Game extends ChangeNotifier {
     banned[id] = p.socket;
     p.socket?.add(jsonEncode({'kicked': true}));
     prison.removeWhere((adjoint, prisoner) => adjoint == id || prisoner == id);
+    silenced.remove(id);
     for (final x in players.values) {
       if (x.choice == id) x.choice = null;
     }
-    if (phase != 'lobby' && phase != 'end') {
+    // Pendant la dernière volonté du Martyr, la partie ne reprend que s'il est exclu lui-même.
+    if (running && (phase != 'martyr' || id == martyr)) {
+      if (phase == 'martyr') _nightfall();
       _promote();
       _checkEnd();
-      if ((phase == 'night' || phase == 'day') &&
-          alive.any(_acts) &&
-          alive.where(_acts).every((x) => x.choice != null)) {
-        _resolve();
-      }
+      final actors = players.values.where(_acts);
+      if (running && actors.isNotEmpty && actors.every((x) => x.choice != null)) _resolve();
     }
     _send();
   }
 
   // Les places non pourvues deviennent des Civils.
-  final counts = {for (final r in roles.keys) if (r != 'civil') r: r == 'mafioso' ? 0 : 1};
+  final counts = {for (final r in roles.keys) if (r != 'civil') r: defaultRoles.contains(r) ? 1 : 0};
 
   void setCount(String role, int count) {
     counts[role] = max(0, count);
@@ -103,6 +118,8 @@ class Game extends ChangeNotifier {
   bool isJailed(String id) => prison.containsValue(id);
 
   Iterable<Player> get alive => players.values.where((p) => p.alive);
+
+  bool get running => phase == 'night' || phase == 'day' || phase == 'martyr';
 
   Future<void> start(String page) async {
     _server = await HttpServer.bind(InternetAddress.anyIPv4, 8080);
@@ -183,7 +200,7 @@ class Game extends ChangeNotifier {
     }
     for (final p in list) {
       p.role = p.wanted ?? p.role;
-      p.charges = p.role == 'sherif' ? 1 : (p.role == 'survivant' ? 2 : 0);
+      p.charges = p.role == 'sherif' || p.role == 'libraire' ? 1 : (p.role == 'survivant' ? 2 : 0);
     }
     _promote();
     for (final p in list) {
@@ -196,6 +213,10 @@ class Game extends ChangeNotifier {
       p.mark = t.id;
       p.info = 'Votre cible : ${t.name}. Faites-la condamner de jour.';
     }
+    final mafia = [for (final p in list) if (isMafia(p.role)) p.name].join(', ');
+    for (final p in list.where((p) => p.role == 'manipulateur')) {
+      p.info = mafia.isEmpty ? 'Personne n’est dans la mafia.' : 'Membres de la mafia : $mafia.';
+    }
     phase = 'night';
     news = 'La nuit tombe.';
     _send();
@@ -203,6 +224,9 @@ class Game extends ChangeNotifier {
 
   void _clear() {
     prison.clear();
+    silenced.clear();
+    hush = false;
+    martyr = '';
     deaths = [];
     for (final p in players.values) {
       p
@@ -218,18 +242,20 @@ class Game extends ChangeNotifier {
   }
 
   bool _acts(Player p) {
+    if (phase == 'martyr') return p.id == martyr;
     if (!p.alive) return false;
     if (phase == 'day') return true;
     if (phase != 'night' || isJailed(p.id)) return false;
-    if (p.role == 'sherif' || p.role == 'survivant') return p.charges > 0;
-    return const ['parrain', 'medecin', 'adjoint', 'enqueteur', 'tueur'].contains(p.role);
+    if (const ['sherif', 'survivant', 'libraire'].contains(p.role)) return p.charges > 0;
+    return const ['parrain', 'medecin', 'adjoint', 'enqueteur', 'tueur', 'commere', 'faussaire', 'nettoyeur', 'chanteur']
+        .contains(p.role);
   }
 
   List<String> _targets(Player p) {
-    if (!_acts(p)) return [];
+    if (!_acts(p) || (phase == 'night' && p.role == 'libraire')) return [];
     return [
       for (final t in alive)
-        if (phase == 'day'
+        if (phase != 'night'
             ? t != p
             : p.role == 'survivant'
                 ? t == p
@@ -242,15 +268,17 @@ class Game extends ChangeNotifier {
 
   void _choose(Player p, String target) {
     if (!_acts(p)) return;
-    final special = target == 'pass' || (phase == 'night' && target == 'free' && p.role == 'adjoint');
+    final special = target == 'pass' ||
+        (phase == 'night' &&
+            ((target == 'free' && p.role == 'adjoint') || (target == 'silence' && p.role == 'libraire')));
     if (!special && !_targets(p).contains(target)) return;
     p.choice = target;
-    if (alive.where(_acts).every((x) => x.choice != null)) _resolve();
+    if (players.values.where(_acts).every((x) => x.choice != null)) _resolve();
   }
 
   // Appelé aussi par les boutons de l'hôte.
   void force() {
-    if (phase == 'night' || phase == 'day') {
+    if (running) {
       _resolve();
     }
     _send();
@@ -268,50 +296,83 @@ class Game extends ChangeNotifier {
     return ids[Random.secure().nextInt(ids.length)];
   }
 
-  // Si le Parrain n'est plus là, un Mafioso prend sa place.
+  // Sans Parrain, un Mafioso prend sa place ; à défaut, un autre mafieux qui perd alors son pouvoir.
   void _promote() {
-    if (alive.any((p) => p.role == 'parrain')) return;
-    final heirs = alive.where((p) => p.role == 'mafioso').toList();
+    final mafia = alive.where((p) => isMafia(p.role)).toList();
+    if (mafia.any((p) => p.role == 'parrain')) return;
+    var heirs = mafia.where((p) => p.role == 'mafioso').toList();
+    if (heirs.isEmpty) heirs = mafia;
     if (heirs.isEmpty) return;
-    heirs[Random.secure().nextInt(heirs.length)]
+    heirs[_rng.nextInt(heirs.length)]
       ..role = 'parrain'
       ..choice = null
-      ..info = 'Vous êtes le nouveau Parrain.';
+      ..charges = 0
+      ..info = 'Vous êtes le nouveau {parrain}.';
   }
 
   void _resolve() {
     if (phase == 'night') {
       _night();
+    } else if (phase == 'day') {
+      _vote();
     } else {
-      // « Ne rien faire » ('pass') est un choix comme un autre : à égalité ou en tête, personne n'est condamné.
-      final top = _top(alive, randomTie: false);
-      final out = players[top];
-      if (out != null) {
-        for (final p in alive.where((p) => p.role == 'bourreau' && p.mark == top)) {
-          p.exeWon = true;
-        }
-        news = '${out.name} a été condamné à mort par le village.';
-        if (!anonymousVote) {
-          news += '\nVotes contre : ${alive.where((p) => p.choice == top).map((p) => p.name).join(', ')}.';
-        }
-        out.alive = false;
-        condemned = out.name;
-        verdict++;
-      } else {
-        news = top == 'pass' ? 'Le village a choisi de ne condamner personne.' : 'Égalité : personne n’est éliminé.';
+      final target = players[players[martyr]?.choice];
+      if (target != null && target.alive) {
+        news += '\n${target.name} a été condamné à mort par le village.';
+        _condemn(target);
       }
-      phase = 'night';
-      for (final p in players.values) {
-        p.bruised = false;
-      }
+      _nightfall();
     }
     for (final p in players.values) {
       p.choice = null;
     }
+    // La fin de partie attend la dernière volonté du Martyr.
+    if (phase == 'martyr') return;
     // La prison s'ouvre si l'adjoint ou le prisonnier meurt.
     prison.removeWhere((adjoint, prisoner) => !(players[adjoint]?.alive ?? false) || !(players[prisoner]?.alive ?? false));
     _promote();
     _checkEnd();
+  }
+
+  void _vote() {
+    hush = false;
+    silenced.clear();
+    // « Ne rien faire » ('pass') est un choix comme un autre : à égalité ou en tête, personne n'est condamné.
+    final top = _top(alive, randomTie: false);
+    final out = players[top];
+    if (out == null) {
+      news = top == 'pass' ? 'Le village a choisi de ne condamner personne.' : 'Égalité : personne n’est éliminé.';
+      return _nightfall();
+    }
+    news = '${out.name} a été condamné à mort par le village.';
+    if (!anonymousVote) {
+      news += '\nVotes contre : ${alive.where((p) => p.choice == top).map((p) => p.name).join(', ')}.';
+    }
+    _condemn(out);
+    if (out.role == 'martyr' && alive.isNotEmpty) {
+      martyr = out.id;
+      phase = 'martyr';
+    } else {
+      _nightfall();
+    }
+  }
+
+  void _condemn(Player out) {
+    for (final p in alive.where((p) => p.role == 'bourreau' && p.mark == out.id)) {
+      p.exeWon = true;
+    }
+    if (out.role == 'fou') out.exeWon = true;
+    out.alive = false;
+    condemned = out.name;
+    verdict++;
+  }
+
+  void _nightfall() {
+    martyr = '';
+    phase = 'night';
+    for (final p in players.values) {
+      p.bruised = false;
+    }
   }
 
   void _night() {
@@ -325,28 +386,48 @@ class Game extends ChangeNotifier {
         prison[d.id] = d.choice!;
       }
     }
+    hush = false;
+    silenced.clear();
+    for (final p in alive) {
+      // Les renseignements de la nuit précédente sont périmés.
+      if (const ['enqueteur', 'commere', 'receptionniste'].contains(p.role)) p.info = '';
+      if (p.role == 'libraire' && p.choice == 'silence' && !isJailed(p.id)) {
+        p.charges = 0;
+        hush = true;
+      }
+    }
     final actors = alive.where((p) => !isJailed(p.id) && players.containsKey(p.choice)).toList();
     final visits = <String, Set<Player>>{}; // cible -> visiteurs
+    final attackers = <String, List<Player>>{}; // cible -> ceux venus la tuer
     final kills = <String, Set<String>>{}; // cible -> causes
-    final saved = <String>{};
+    final saved = <String>{}, framed = <String>{}, cleaned = <String>{};
+    void attack(Player killer, String target, String cause) {
+      (attackers[target] ??= []).add(killer);
+      (kills[target] ??= {}).add(cause);
+    }
+
     for (final p in actors) {
-      var t = p.choice!;
-      if (p.role == 'parrain') {
-        continue; // il donne l'ordre, traité ensuite
-      } else if (p.role == 'sherif') {
-        p.charges = 0;
-        (kills[t] ??= {}).add('abattu de sang-froid');
-      } else if (p.role == 'tueur') {
-        if (!isJailed(t)) (kills[t] ??= {}).add('le corps lacéré de coups de couteau');
-      } else if (p.role == 'medecin') {
-        saved.add(t);
-      } else if (p.role == 'survivant') {
-        p.charges--;
-        saved.add(p.id);
-        continue; // le gilet n'est pas une visite
-      } else if (p.role == 'enqueteur') {
-        final killer = isMafia(players[t]!.role) || const ['sherif', 'tueur'].contains(players[t]!.role);
-        p.info = '${players[t]!.name} ${killer ? 'a' : 'n’a pas'} un rôle de tueur.';
+      final t = p.choice!;
+      switch (p.role) {
+        case 'parrain':
+          continue; // il donne l'ordre, traité ensuite
+        case 'survivant':
+          p.charges--;
+          saved.add(p.id);
+          continue; // le gilet n'est pas une visite
+        case 'sherif':
+          p.charges = 0;
+          attack(p, t, 'abattu de sang-froid');
+        case 'tueur':
+          if (!isJailed(t)) attack(p, t, 'le corps lacéré de coups de couteau');
+        case 'medecin':
+          saved.add(t);
+        case 'faussaire':
+          framed.add(t);
+        case 'nettoyeur':
+          cleaned.add(t);
+        case 'chanteur':
+          silenced.add(t);
       }
       if (t != p.id) (visits[t] ??= {}).add(p);
     }
@@ -354,15 +435,64 @@ class Game extends ChangeNotifier {
     final bosses = actors.where((p) => p.role == 'parrain').toList();
     final target = _top(bosses, randomTie: true);
     if (target != null) {
-      final hitmen = alive.where((p) => p.role == 'mafioso').toList();
-      // Le Parrain ne se déplace que s'il n'y a plus de Mafioso.
-      final visitors = hitmen.isEmpty
+      // Un seul exécutant : un Mafioso libre, ou le Parrain s'il n'y a aucun Mafioso en vie.
+      final mafiosos = alive.where((p) => p.role == 'mafioso').toList();
+      final senders = mafiosos.isEmpty
           ? bosses.where((p) => p.choice == target).toList()
-          : hitmen.where((p) => !isJailed(p.id)).toList();
-      if (visitors.isNotEmpty) {
-        (visits[target] ??= {}).addAll(visitors);
-        if (!isJailed(target)) (kills[target] ??= {}).add('une balle dans la tête');
+          : mafiosos.where((p) => !isJailed(p.id)).toList();
+      if (senders.isNotEmpty) {
+        final hitman = senders[_rng.nextInt(senders.length)];
+        (visits[target] ??= {}).add(hitman);
+        if (!isJailed(target)) attack(hitman, target, 'une balle dans la tête');
       }
+    }
+
+    // Grand-Mère et Dormeur nerveux : pouvoirs passifs, bloqués par la prison.
+    for (final p in alive.where((p) => !isJailed(p.id))) {
+      if (p.role == 'grandmere') {
+        for (final v in visits[p.id] ?? <Player>{}) {
+          (kills[v.id] ??= {}).add('mort, le corps sans vie');
+        }
+      } else if (p.role == 'dormeur' && attackers.containsKey(p.id)) {
+        const blast = 'le corps explosé et calciné';
+        final camps = <String, List<Player>>{};
+        for (final k in attackers[p.id]!) {
+          (camps[isMafia(k.role) ? 'mafia' : k.role] ??= []).add(k);
+        }
+        // Un seul assaillant de chaque camp saute avec le Dormeur.
+        for (final camp in camps.values) {
+          (kills[camp[_rng.nextInt(camp.length)].id] ??= {}).add(blast);
+        }
+        kills[p.id] = {blast};
+      }
+    }
+
+    for (final p in actors) {
+      final t = players[p.choice]!;
+      if (p.role == 'enqueteur') {
+        final killer = framed.contains(t.id) || isMafia(t.role) || const ['sherif', 'tueur'].contains(t.role);
+        p.info = '${t.name} ${killer ? 'a' : 'n’a pas'} un rôle de tueur.';
+      } else if (p.role == 'commere') {
+        final seen = <Player>{
+          ...?visits[t.id]?.where((v) => v != p),
+          for (final e in visits.entries)
+            if (e.value.contains(t)) players[e.key]!,
+        };
+        // Mélangés pour ne pas révéler le sens des visites.
+        final names = [for (final x in seen) x.name]..shuffle(_rng);
+        p.info = names.isEmpty
+            ? 'Aucune visite autour de ${t.name} cette nuit.'
+            : 'Autour de ${t.name} cette nuit : ${names.join(', ')}.';
+      }
+    }
+    // La Réceptionniste n'est pas bloquée par la prison.
+    for (final p in alive.where((p) => p.role == 'receptionniste')) {
+      final seen = [
+        for (final v in visits[p.id] ?? <Player>{}) '${v.name} ({${framed.contains(v.id) ? 'mafioso' : v.role}})'
+      ];
+      p.info = seen.isEmpty
+          ? 'Personne ne vous a rendu visite cette nuit.'
+          : 'Vos visiteurs cette nuit : ${seen.join(', ')}.';
     }
     for (final b in alive.where((p) => p.role == 'bagarreur' && !isJailed(p.id))) {
       for (final v in visits[b.id] ?? <Player>{}) {
@@ -371,9 +501,11 @@ class Game extends ChangeNotifier {
     }
     deaths = [];
     kills.forEach((id, causes) {
-      if (saved.contains(id)) return;
-      players[id]!.alive = false;
-      deaths.add({'name': players[id]!.name, 'cause': causes.join(' et '), 'role': players[id]!.role});
+      final p = players[id]!;
+      // La Grand-Mère ne meurt que condamnée par le village.
+      if (saved.contains(id) || p.role == 'grandmere') return;
+      p.alive = false;
+      deaths.add({'name': p.name, 'cause': causes.join(' et '), 'role': cleaned.contains(id) ? 'indetermine' : p.role});
     });
     dawn++;
     news = deaths.isEmpty
@@ -383,7 +515,8 @@ class Game extends ChangeNotifier {
   }
 
   void _checkEnd() {
-    final left = alive.toList();
+    // Le Fou ne compte dans aucun camp.
+    final left = alive.where((p) => p.role != 'fou').toList();
     final m = left.where((p) => isMafia(p.role)).length;
     final serial = left.any((p) => p.role == 'tueur');
     String? camp;
@@ -397,12 +530,14 @@ class Game extends ChangeNotifier {
       camp = 'mafia';
     }
     if (camp == null) return;
-    const village = ['civil', 'medecin', 'sherif', 'adjoint', 'bagarreur', 'enqueteur'];
+    // Le Manipulateur en vie prend la victoire à la place de la mafia.
+    if (camp == 'mafia' && alive.any((p) => p.role == 'manipulateur')) camp = 'manipulateur';
     final winners = players.values.where((p) =>
-        (camp == 'village' && village.contains(p.role)) ||
+        (camp == 'village' && villageRoles.contains(p.role)) ||
         (camp == 'mafia' && isMafia(p.role)) ||
         (camp == 'tueur' && p.role == 'tueur' && p.alive) ||
-        (p.role == 'survivant' && p.alive && (camp == 'village' || camp == 'mafia')) ||
+        (camp == 'manipulateur' && p.role == 'manipulateur' && p.alive) ||
+        (p.role == 'survivant' && p.alive && camp != 'tueur' && camp != 'aucun') ||
         p.exeWon);
     phase = 'end';
     news += '\nPartie terminée. Vainqueurs : ${winners.isEmpty ? 'personne' : winners.map((p) => p.name).join(', ')}.';
@@ -440,7 +575,9 @@ class Game extends ChangeNotifier {
         'verdict': verdict,
         'condemned': condemned,
         'passers': voters('pass'),
-        'me': {'id': me.id, 'role': me.role, 'alive': me.alive, 'choice': me.choice, 'acts': _acts(me), 'targets': _targets(me), 'info': me.info, 'charges': me.charges, 'jailed': isJailed(me.id)},
+        'hush': phase == 'day' && (hush || silenced.contains(me.id)),
+        // Le Martyr se croit simple Civil tant qu'il est en vie.
+        'me': {'id': me.id, 'role': me.role == 'martyr' && me.alive && phase != 'end' ? 'civil' : me.role, 'alive': me.alive, 'choice': me.choice, 'acts': _acts(me), 'targets': _targets(me), 'info': me.info, 'charges': me.charges, 'jailed': isJailed(me.id)},
         'players': [
           for (final p in players.values)
             {
