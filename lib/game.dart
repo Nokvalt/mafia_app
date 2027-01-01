@@ -12,6 +12,8 @@ const villageRoles = {'civil', 'medecin', 'sherif', 'adjoint', 'bagarreur', 'enq
 
 bool isMafia(String role) => mafiaRoles.contains(role);
 bool isKiller(String role) => isMafia(role) || role == 'tueur';
+// Vus comme tueurs par l'Enquêteur : seulement les rôles qui tuent eux-mêmes, pas toute la mafia.
+const seenAsKiller = {'parrain', 'mafioso', 'sherif', 'tueur'};
 
 class Player {
   Player(this.id, this.name);
@@ -261,7 +263,7 @@ class Game extends ChangeNotifier {
                 ? t == p
                 : p.role == 'parrain'
                     ? !isMafia(t.role)
-                    : p.role == 'medecin' || t != p)
+                    : t != p)
           t.id
     ];
   }
@@ -472,7 +474,7 @@ class Game extends ChangeNotifier {
     for (final p in actors) {
       final t = players[p.choice]!;
       if (p.role == 'enqueteur') {
-        final killer = framed.contains(t.id) || isMafia(t.role) || const ['sherif', 'tueur'].contains(t.role);
+        final killer = framed.contains(t.id) || seenAsKiller.contains(t.role);
         p.info = '${t.name} ${killer ? 'a' : 'n’a pas'} un rôle de tueur.';
       } else if (p.role == 'commere') {
         final seen = <Player>{
