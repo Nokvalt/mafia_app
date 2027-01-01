@@ -14,17 +14,33 @@ button.on{outline:4px solid #7a4bc2;outline-offset:1px;font-weight:700}
 button.dead{opacity:.6}
 .r{display:inline-block;padding:0 .25em;border-radius:4px;background:#fff;color:#1b7f2a;font-weight:700}
 .r.mafia{color:#c62828}.r.tueur{color:#7b1fa2}.r.survivant{color:#616161}.r.bourreau{color:#6d4c41}.r.fou{color:#d81b8c}.r.manipulateur{color:#e65100}.r.indetermine{color:#222}
-#hush{position:sticky;top:0;z-index:2;margin-bottom:12px;padding:18px;border:4px solid #fff;border-radius:8px;background:#c00000;color:#fff;font:900 2rem/1.2 system-ui,sans-serif;text-align:center}
+#hush{position:sticky;top:0;z-index:2;margin-bottom:12px;padding:18px 44px;border:4px solid #fff;border-radius:8px;background:#c00000;color:#fff;font:900 2rem/1.2 system-ui,sans-serif;text-align:center}
 #hush[hidden]{display:none}
 #veil{position:fixed;inset:0;z-index:1;overflow:auto;display:flex;flex-direction:column;justify-content:safe center;padding:24px;background:#0d0a1a;color:#f3efff;text-align:center;font:700 1.6rem/1.4 Georgia,serif}
 #veil.sun{background:#f6e7b8;color:#2a2140}
 #veil[hidden]{display:none}
 #veil .role{font-size:2.6rem}
+#help{position:fixed;top:8px;right:8px;z-index:3;width:44px;height:44px;margin:0;padding:0;border-radius:50%;background:#fff;color:#2a2140;font:700 1.5rem Georgia,serif}
+#card{margin:0 0 12px;padding:10px 14px;border:2px solid currentColor;border-radius:8px}
+#card summary{font-weight:700}
+#card p{margin:8px 0 0;white-space:pre-line}
+dialog{width:calc(100% - 24px);max-width:480px;max-height:85vh;box-sizing:border-box;padding:0;overflow:auto;overscroll-behavior:contain;border:0;border-radius:12px;background:#fff;color:#15101f}
+dialog::backdrop{background:#000a}
+dialog header{position:sticky;top:0;display:flex;align-items:center;justify-content:space-between;padding:8px 16px;border-bottom:1px solid #ccc;background:#fff}
+dialog h2{margin:0;font-size:1.3rem}
+dialog header button{width:auto;margin:0;padding:8px 14px}
+#roles-list{padding:0 16px 16px}
 </style></head><body>
 <div id="hush" role="alert" hidden>INTERDICTION DE PARLER</div>
+<button id="help" type="button" title="Liste des rôles" aria-label="Liste des rôles">i</button>
 <h1 id="title">Nuit Mafia</h1><p id="info">Entrez votre prénom.</p>
 <div id="join"><input id="name" maxlength="16" aria-label="Prénom"><button id="go">Rejoindre</button></div>
+<details id="card" open hidden><summary>Mon rôle</summary><p id="about"></p></details>
 <div id="list"></div>
+<dialog id="roles" aria-labelledby="roles-title">
+<header><h2 id="roles-title">Les rôles</h2><button id="close" type="button">Fermer</button></header>
+<div id="roles-list"></div>
+</dialog>
 <div id="veil" hidden aria-live="polite"></div>
 <script>
 const $ = id => document.getElementById(id);
@@ -52,6 +68,62 @@ const rich = text => text.split(/\{(\w+)\}/).map((part, i) => {
   span.textContent = ROLES[part] || part;
   return span;
 });
+const ABOUT = {
+  civil: 'Aucun pouvoir. Débattez et votez le jour.',
+  medecin: 'Chaque nuit, protégez de la mort un autre joueur.',
+  sherif: 'Une seule fois par partie, abattez un joueur pendant la nuit.',
+  adjoint: 'Emprisonnez un joueur : il perd son pouvoir de nuit, et ni la mafia ni le {tueur} ne peuvent le tuer. Il reste enfermé jusqu’à ce que vous le libériez, en choisissiez un autre ou que l’un de vous meure.',
+  bagarreur: 'Ceux qui vous rendent visite la nuit sont contusionnés, et tout le monde le voit le jour.',
+  enqueteur: 'Chaque nuit, apprenez si un joueur a un rôle de tueur ({parrain}, {mafioso}, {sherif}, {tueur}). Le {faussaire} peut vous tromper.',
+  commere: 'Chaque nuit, apprenez qui a visité votre cible et qui elle a visité, sans distinction.',
+  grandmere: 'Vous ne mourez que condamnée par le village. Ceux qui vous rendent visite la nuit meurent.',
+  martyr: 'Se croit {civil}. S’il est condamné par le village, son rôle est révélé et il peut emporter un autre joueur.',
+  dormeur: 'Si un tueur vient vous attaquer la nuit, vous explosez avec lui (un seul assaillant par camp).',
+  receptionniste: 'Apprenez le nom et le rôle de vos visiteurs de la nuit, même en prison.',
+  parrain: 'Chaque nuit, choisissez la victime de la mafia. Un {mafioso} va la tuer ; s’il n’y en a plus, vous y allez vous-même.',
+  mafioso: 'Allez tuer la victime choisie par le {parrain}. Vous le remplacez s’il disparaît.',
+  faussaire: 'Chaque nuit, votre cible passe pour un tueur aux yeux de l’{enqueteur} et pour un {mafioso} aux yeux de la {receptionniste}.',
+  nettoyeur: 'Chaque nuit, choisissez un joueur : s’il meurt cette nuit, son rôle reste « Indéterminé ».',
+  libraire: 'Une seule fois par partie, interdisez à tous de parler le jour suivant.',
+  chanteur: 'Chaque nuit, choisissez un joueur qui ne pourra pas parler le jour suivant.',
+  tueur: 'Chaque nuit, tuez un joueur.',
+  survivant: 'Deux gilets par partie : portez-en un la nuit pour ne pas mourir.',
+  bourreau: 'Aucun pouvoir de nuit. Une cible vous est désignée au début de la partie.',
+  fou: 'Aucun pouvoir de nuit.',
+  manipulateur: 'Vous connaissez les noms des membres de la mafia.'
+};
+const GOALS = {
+  village: 'Éliminer toute la mafia et le {tueur}. Le village gagne ensemble, morts compris.',
+  mafia: 'Une fois le {tueur} mort, être au moins aussi nombreux que les autres joueurs en vie ({fou} non compté). La mafia gagne ensemble, morts compris, sauf si un {manipulateur} en vie lui vole la victoire.',
+  tueur: 'Être encore en vie quand il ne reste que deux joueurs ({fou} non compté).',
+  survivant: 'Être en vie quand le village, la mafia ou le {manipulateur} l’emporte.',
+  bourreau: 'Faire condamner votre cible par le village, de votre vivant. Si elle meurt la nuit, vous ne pouvez plus gagner.',
+  fou: 'Vous faire condamner par le village.',
+  manipulateur: 'Être en vie quand la mafia devrait gagner : vous gagnez à sa place.'
+};
+const NEUTRALS = ['tueur', 'survivant', 'bourreau', 'fou', 'manipulateur'];
+const goal = role => GOALS[MAFIA.includes(role) ? 'mafia' : NEUTRALS.includes(role) ? role : 'village'];
+const paragraph = text => {
+  const p = document.createElement('p');
+  p.append(...rich(text));
+  return p;
+};
+for (const [camp, members] of [
+  ['Village', Object.keys(ABOUT).filter(r => !MAFIA.includes(r) && !NEUTRALS.includes(r))],
+  ['Mafia', MAFIA],
+  ['Neutres', NEUTRALS]
+]) {
+  const title = document.createElement('h3');
+  title.textContent = camp;
+  $('roles-list').append(title);
+  if (camp !== 'Neutres') $('roles-list').append(paragraph('Objectif : ' + goal(members[0])));
+  for (const r of members) {
+    const about = '{' + r + '} : ' + ABOUT[r];
+    $('roles-list').append(paragraph(camp === 'Neutres' ? about + ' Objectif : ' + goal(r) : about));
+  }
+}
+$('help').onclick = () => $('roles').showModal();
+$('close').onclick = () => $('roles').close();
 let lastPhase, lastDawn, lastVerdict, queue = Promise.resolve();
 const wait = ms => new Promise(r => setTimeout(r, ms));
 function line(text, frames, duration) {
@@ -87,6 +159,20 @@ async function reveal(sentence, name, role) {
   line('{' + role + '}', fadeIn, 400).className = 'role';
   await wait(4500);
 }
+// L'hôte distribue les rôles depuis un autre écran : on attend qu'il revienne sur sa page.
+const visible = () => document.hidden
+  ? new Promise(r => document.addEventListener('visibilitychange', r, {once: true}))
+  : Promise.resolve();
+async function opening(role) {
+  await visible();
+  await announce('Début de la partie');
+  line('Votre rôle est…', fadeIn, 400);
+  await wait(3000);
+  line('{' + role + '}', fadeIn, 400).className = 'role';
+  await wait(4500);
+  $('veil').replaceChildren();
+  await announce('La nuit tombe');
+}
 async function morning(deaths) {
   await announce('Le jour se lève');
   const n = deaths.length;
@@ -99,13 +185,14 @@ function render(s) {
   if (s.kicked) {
     lastPhase = undefined;
     $('go').textContent = 'Rejoindre';
-    $('join').hidden = true; $('list').replaceChildren(); $('hush').hidden = true;
+    $('join').hidden = true; $('list').replaceChildren(); $('hush').hidden = true; $('card').hidden = true;
     $('info').textContent = 'L’hôte vous a exclu. Vous reviendrez à la prochaine « Nouvelle partie ».';
     return;
   }
   if (s.error) { $('info').textContent = s.error; return; }
   const me = s.me, playing = s.phase !== 'lobby';
-  if (lastPhase !== undefined) {
+  if (lastPhase === 'lobby' && s.phase === 'night') play(false, () => opening(me.role));
+  else if (lastPhase !== undefined) {
     if (s.verdict > lastVerdict) play(true, () => reveal(s.sentence, s.condemned, s.condemnedRole));
     if (s.dawn !== lastDawn) play(true, () => morning(s.deaths));
     else if (s.phase === 'night' && lastPhase !== 'night') play(false, () => announce('La nuit tombe'));
@@ -136,6 +223,8 @@ function render(s) {
     if (me.info) lines.push(me.info);
   }
   $('info').replaceChildren(...rich(lines.join('\n')));
+  $('card').hidden = !playing;
+  if (playing) $('about').replaceChildren(...rich(ABOUT[me.role] + '\nObjectif : ' + goal(me.role)));
   const button = (label, target, enabled) => {
     const b = document.createElement('button');
     b.append(...rich(label));
